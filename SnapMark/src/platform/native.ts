@@ -79,6 +79,7 @@ interface Spec {
   inspectRender(path: string, bands: TextBand[], zones: Rect[]): Promise<RenderReport>;
   writeText(path: string, text: string): Promise<boolean>;
   readText(path: string): Promise<string>;
+  fileStamp(path: string): Promise<string>;
   appendLog(line: string): void;
   previousLog(): Promise<string>;
   pdfPageSize(path: string, page: number): Promise<Size>;
@@ -151,6 +152,8 @@ export const Native = {
   writeText: (path: string, text: string) => call('writeText', m => m.writeText(path, text)),
   /** A UTF-8 text file's contents. */
   readText: (path: string) => call('readText', m => m.readText(path)),
+  /** "size:mtime" of a file ("" if missing): it changes while Notes writes it (R93). */
+  fileStamp: (path: string) => call('fileStamp', m => m.fileStamp(path)),
   /** Keeps a log line in SnapMark's log file too (no answer: called for every line). */
   appendLog: (line: string): void => {
     try {

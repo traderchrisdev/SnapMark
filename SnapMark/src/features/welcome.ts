@@ -15,7 +15,7 @@ import { UserFacingError } from '../sdk/errors';
 import { Sn } from '../sdk/sn';
 import { waitUntilCurrent } from '../sdk/wait';
 import { whenNoteReady } from './capture';
-import { ensureHopNote } from './snapPage';
+import { ensureHopNote } from './hop';
 
 export const WELCOME_NAME = 'Welcome to SnapMark';
 
@@ -77,7 +77,7 @@ async function makeWelcomeNote(path: string): Promise<void> {
     // createNote and insertNotePage need NOTE in front (R1): the helper note brings it.
     const hop = await ensureHopNote(pluginDir);
     await openInNotes(hop);
-    await whenNoteReady(() => Sn.createNote(path, pages[0], true));
+    await whenNoteReady(() => Sn.createNote(path, pages[0]));
     for (let i = 1; i < pages.length; i++) {
       await Sn.insertNotePage(path, i, pages[i]);
     }

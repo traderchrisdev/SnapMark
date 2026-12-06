@@ -848,6 +848,16 @@ public class SnapMarkNativeModule extends ReactContextBaseJavaModule {
         }
     }
 
+    /**
+     * A file's size and modification time as "size:mtime" ("" if it doesn't exist): it changes while
+     * Notes writes the file, so SnapMark can wait for that to end before editing it (R93).
+     */
+    @ReactMethod
+    public void fileStamp(String path, Promise promise) {
+        File file = new File(path);
+        promise.resolve(file.exists() ? file.length() + ":" + file.lastModified() : "");
+    }
+
     /** A white image of the given size (the background of a page added for a paste). */
     @ReactMethod
     public void whitePng(String outPath, int width, int height, Promise promise) {

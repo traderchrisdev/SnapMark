@@ -1,24 +1,42 @@
 // Collect mode: every snap becomes the next page of one "Snaps inbox" notebook.
-// insertNotePage takes a custom image as the page template, but only with NOTE in front (R26). On the
-// open inbox the page is added at file level and NOTE is made to reload (R47, R48).
+// insertNotePage takes a custom image as the page template, but only with NOTE in front (R26).
+// The inbox is only edited while it is closed (R93). NOTE writes an open note by itself (when it comes
+// back to the front, after each file-level edit, and after saveCurrentNote has already answered), and an
+// edit that lands during such a write makes NOTE report "This file has been damaged" and show pages
+// blank until the note is reopened. So NOTE shows the helper note while SnapMark edits the inbox.
 
-import { log, logError } from '../platform/log';
+import { samePath } from '../core/paths';
+import { log } from '../platform/log';
 import { Sn } from '../sdk/sn';
-import { nativeDelay } from '../sdk/wait';
+import { nativeDelay, saveAndSettle, waitUntilCurrent, waitUntilWritten } from '../sdk/wait';
+import { ensureHopNote } from './hop';
 
 /**
- * NOTE must be in front with `inbox` open (see waitUntilCurrent). Appends a page whose template is
- * `template` and returns its index.
+ * Get NOTE in front with the inbox closed, ready for file-level edits. NOTE switches to the helper note
+ * if it has the inbox open, or always with `bringNote` (NOTE not in front yet: it may still have the
+ * inbox open behind the document). Then waits until NOTE has finished writing the inbox.
+ * Returns the inbox page NOTE was showing (to go back to it), or null if NOTE didn't show the inbox.
  */
-export async function appendToOpenInbox(inbox: string, template: string): Promise<number> {
-  // Flush NOTE's in-memory copy first so it can't later overwrite the file-level edit.
-  await Sn.saveOpenNote().catch(e => logError('save inbox before append', e));
-  const page = await Sn.noteTotalPages(inbox);
-  await Sn.insertNotePage(inbox, page, template);
-  return page;
+export async function closeInbox(inbox: string, pluginDir: string, bringNote: boolean): Promise<number | null> {
+  const current = bringNote ? null : await Sn.currentFilePath().catch(() => null);
+  const isOpen = samePath(current, inbox);
+  if (!isOpen && !bringNote) {
+    return null;
+  }
+  let shown: number | null = null;
+  if (isOpen) {
+    shown = await Sn.currentPage().catch(() => 0);
+    await saveAndSettle(inbox, 'save the inbox before closing it');
+  }
+  const hop = await ensureHopNote(pluginDir);
+  await Sn.openFile(hop, 0);
+  await waitUntilCurrent(hop);
+  await waitUntilWritten(inbox);
+  log(`inbox: closed it${isOpen ? ` (was on page ${(shown ?? 0) + 1})` : ''} to add a page`);
+  return shown;
 }
 
-/** Append without opening (inbox is not the open note): NOTE must still be in front. */
+/** Append a page whose template is `template` and return its index. NOTE in front, inbox closed (closeInbox). */
 export async function appendToClosedInbox(inbox: string, template: string): Promise<number> {
   const page = await Sn.noteTotalPages(inbox);
   await Sn.insertNotePage(inbox, page, template);

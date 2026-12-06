@@ -3,11 +3,12 @@
 
 import { EXPORT_DIR, baseName, docTitle, exportPngCandidates, tmpDir } from '../core/paths';
 import { StepTimer } from '../core/timer';
-import { log, logError } from '../platform/log';
+import { log } from '../platform/log';
 import { toast } from '../platform/toast';
 import { UserFacingError } from '../sdk/errors';
 import { fs } from '../sdk/fs';
 import { Sn } from '../sdk/sn';
+import { saveAndSettle } from '../sdk/wait';
 import { assertUnlocked, firstFreePath } from './files';
 
 export async function exportCurrentPage(): Promise<void> {
@@ -17,7 +18,7 @@ export async function exportCurrentPage(): Promise<void> {
     throw new UserFacingError('Open a note to export a page.');
   }
   // generateNotePng reads the file, so write what's on screen first.
-  await Sn.saveOpenNote().catch(e => logError('save before export', e));
+  await saveAndSettle(notePath, 'save before export');
   t.mark('save');
 
   const tmp = tmpDir(pluginDir);

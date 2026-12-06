@@ -4,7 +4,8 @@
 
 import { PluginManager } from 'sn-plugin-lib';
 import { samePath } from '../core/paths';
-import { log } from '../platform/log';
+import { log, logError } from '../platform/log';
+import { Native } from '../platform/native';
 import { UserFacingError } from './errors';
 import { Sn } from './sn';
 
@@ -56,4 +57,43 @@ export async function ensureStillCurrent(path: string): Promise<void> {
     log(`NOTE moved to ${current ?? '?'} during the edit; waiting for ${path} again`);
     await waitUntilCurrent(path);
   }
+}
+
+/** NOTE's own save of a note starts up to ~0.2 s after saveCurrentNote has answered (R93). */
+const WRITE_QUIET_MS = 400;
+const WRITE_POLL_MS = 80;
+const WRITE_TIMEOUT_MS = 5000;
+
+/**
+ * Wait until NOTE has stopped writing `path`: its size and modification time unchanged for
+ * WRITE_QUIET_MS. A file-level edit (insertNotePage, insertElements...) that lands while NOTE saves
+ * the same file makes NOTE report "This file has been damaged" and show pages blank (R93).
+ */
+export async function waitUntilWritten(path: string): Promise<void> {
+  if (!Native.available) {
+    await nativeDelay(WRITE_QUIET_MS);
+    return;
+  }
+  const t0 = Date.now();
+  let stamp = await Native.fileStamp(path).catch(() => '');
+  let since = Date.now();
+  let changes = 0;
+  while (Date.now() - since < WRITE_QUIET_MS && Date.now() - t0 < WRITE_TIMEOUT_MS) {
+    await nativeDelay(WRITE_POLL_MS);
+    const now = await Native.fileStamp(path).catch(() => stamp);
+    if (now !== stamp) {
+      stamp = now;
+      since = Date.now();
+      changes++;
+    }
+  }
+  if (changes) {
+    log(`waited ${Date.now() - t0} ms for Notes to finish writing ${path} (${changes} change${changes === 1 ? '' : 's'})`);
+  }
+}
+
+/** saveCurrentNote, then wait until NOTE has actually written `path` (it answers first, R93). */
+export async function saveAndSettle(path: string, what: string): Promise<void> {
+  await Sn.saveOpenNote().catch(e => logError(what, e));
+  await waitUntilWritten(path);
 }

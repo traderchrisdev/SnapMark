@@ -16,7 +16,6 @@ import {
   baseName,
   docTitle,
   formatStamp,
-  samePath,
   screenshotNoteCandidates,
   tmpDir,
 } from '../core/paths';
@@ -29,11 +28,11 @@ import { toast } from '../platform/toast';
 import { UserFacingError } from '../sdk/errors';
 import { fs } from '../sdk/fs';
 import { Sn } from '../sdk/sn';
-import { ensureStillCurrent, waitUntilCurrent } from '../sdk/wait';
+import { waitUntilCurrent } from '../sdk/wait';
 import { assertUnlocked, firstFreePath } from './files';
 import { addSearchable, type Searchable } from './searchable';
 import { beginAdding, recordInserted, rememberNewNote } from './undo';
-import { appendToClosedInbox, appendToOpenInbox, reloadAndShow } from './inbox';
+import { appendToClosedInbox, closeInbox } from './inbox';
 import { refillPool } from './pool';
 
 export const PICKER_COUNT = 12;
@@ -143,7 +142,7 @@ export async function snapScreenshot(shot: Screenshot, settings: Settings, opts:
     await fs.makeDirs(dir);
     const notePath = await firstFreePath(screenshotNoteCandidates(dir, formatStamp(shot.takenAt ?? new Date()), opts.source));
     t.mark('paths');
-    await Sn.createNote(notePath, page, isPortrait);
+    await Sn.createNote(notePath, page);
     rememberNewNote(notePath);
     t.mark('createNote');
     if (hasExtras(opts)) {
@@ -197,7 +196,7 @@ async function appendScreenshotToInbox(
   await fs.makeDirs(snapsDir(settings));
   const open = settings.afterSnap === 'open';
   if (!(await fs.exists(inbox))) {
-    await Sn.createNote(inbox, page, isPortrait); // we're in NOTE: allowed, and a fresh FILE_ID
+    await Sn.createNote(inbox, page); // we're in NOTE: allowed, and a fresh FILE_ID
     rememberNewNote(inbox);
     if (hasExtras(extras)) {
       await addToPage(inbox, 0, extras);
@@ -215,26 +214,17 @@ async function appendScreenshotToInbox(
     toast(`This screenshot's orientation doesn't fit ${INBOX_NAME}; saved as its own note.`, true);
     return null;
   }
-  const inboxIsOpen = samePath(await Sn.currentFilePath().catch(() => null), inbox);
-  let pageIndex: number;
-  if (open || inboxIsOpen) {
-    if (!inboxIsOpen) {
-      await Sn.openFile(inbox, -1);
-      await waitUntilCurrent(inbox);
-    }
-    pageIndex = await appendToOpenInbox(inbox, page);
-    beginAdding('inbox', inbox, pageIndex, 0, true, pageIndex + 1);
-    if (hasExtras(extras)) {
-      await addToPage(inbox, pageIndex, extras);
-    }
-    await ensureStillCurrent(inbox);
-    await reloadAndShow(open ? pageIndex : null);
-  } else {
-    pageIndex = await appendToClosedInbox(inbox, page);
-    beginAdding('inbox', inbox, pageIndex, 0, true, pageIndex + 1);
-    if (hasExtras(extras)) {
-      await addToPage(inbox, pageIndex, extras);
-    }
+  // Edited while closed (R93): if NOTE shows the inbox, it shows the helper note meanwhile.
+  const shown = await closeInbox(inbox, await Sn.pluginDir(), false);
+  const pageIndex = await appendToClosedInbox(inbox, page);
+  beginAdding('inbox', inbox, pageIndex, 0, true, pageIndex + 1);
+  if (hasExtras(extras)) {
+    await addToPage(inbox, pageIndex, extras);
+  }
+  if (open || shown !== null) {
+    // "Stay here" with the inbox open: back to the page it showed (then to the app you came from).
+    await Sn.openFile(inbox, open ? pageIndex : (shown ?? 0));
+    await waitUntilCurrent(inbox);
   }
   t.mark(`inbox page ${pageIndex + 1}`);
   if (!open) {

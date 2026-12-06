@@ -95,9 +95,14 @@ export const Sn = {
       PluginDocAPI.generateCurrentDocImage(page, pngPath, size, keepHighlights ? RENDER_WITH_HIGHLIGHTS : RENDER_PLAIN),
     ),
 
-  /** NOTE only (102 inside DOC). The template image is embedded in the .note (SPIKES.md R21). */
-  createNote: (notePath: string, template: string, isPortrait: boolean) =>
-    callOk('createNote', PluginFileAPI.createNote({ notePath, template, mode: CREATE_MODE_NORMAL, isPortrait })),
+  /**
+   * NOTE only (102 inside DOC). The template image is embedded in the .note (SPIKES.md R21). Always a
+   * portrait note: firmware before Chauvet build 2612031001 made every note portrait whatever was asked,
+   * and SnapMark's layouts rely on it (a landscape page is fitted to the width, R81). That build makes a
+   * landscape note when asked, which put a landscape page's ink in the wrong place (R94).
+   */
+  createNote: (notePath: string, template: string) =>
+    callOk('createNote', PluginFileAPI.createNote({ notePath, template, mode: CREATE_MODE_NORMAL, isPortrait: true })),
 
   /** A note page flattened (template + all layers) onto white, at the note's own size. Reads the file: save first. */
   notePagePng: (notePath: string, page: number, pngPath: string) =>

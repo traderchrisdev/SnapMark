@@ -12,6 +12,7 @@ import { log, logError } from '../platform/log';
 import { toast } from '../platform/toast';
 import type { Element } from 'sn-plugin-lib';
 import { Sn } from '../sdk/sn';
+import { saveAndSettle } from '../sdk/wait';
 import { reloadAndShow } from './inbox';
 
 const TYPE_PICTURE = 200;
@@ -150,7 +151,12 @@ export async function undoLastSnap(): Promise<void> {
     say('Nothing to undo.');
     return;
   }
-  await Sn.saveOpenNote().catch(e => logError('undo: save the open note', e));
+  const open = await Sn.currentFilePath().catch(() => null);
+  if (open) {
+    await saveAndSettle(open, 'undo: save the open note'); // NOTE writes after answering (R93)
+  } else {
+    await Sn.saveOpenNote().catch(e => logError('undo: save the open note', e));
+  }
   let removed = 0;
   let refused = '';
   let show: { notePath: string; page: number } | null = null;

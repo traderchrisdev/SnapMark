@@ -19,7 +19,7 @@ import { hasFilePermissions } from '../platform/permissions';
 import { CODE_NOT_ALLOWED_HERE, CODE_NOTE_NOT_READY, errorCode, UserFacingError } from '../sdk/errors';
 import { fs } from '../sdk/fs';
 import { Sn } from '../sdk/sn';
-import { ensureStillCurrent, waitUntilCurrent } from '../sdk/wait';
+import { waitUntilWritten } from '../sdk/wait';
 import { setRoute } from '../ui/route';
 
 import { snapScreenshot, type DocPage } from './annotateScreenshot';
@@ -106,22 +106,26 @@ export async function deliverToNote(label: string, d: Delivery, settings: Settin
       return;
     }
     const source = captureSourceName(await sourceOf(d.front, d.doc));
-    lastNote = await whenNoteReady(() =>
-      snapScreenshot({ path: d.page, takenAt: d.takenAt }, settings, {
-        isPortrait: d.isPortrait,
-        fitted: true,
-        source,
-        backlink: d.doc ?? undefined,
-        elements: d.elements,
-        inkPageSize: d.inkPageSize,
-        search: d.search,
-      }),
-    );
-    t.mark('note');
-    if (d.lateInk && lastNote) {
-      await addLateInk(lastNote, d, settings);
+    const late = d.lateInk ? await readLateInk(d.lateInk) : [];
+    if (d.lateInk) {
       t.mark('late ink');
     }
+    try {
+      lastNote = await whenNoteReady(() =>
+        snapScreenshot({ path: d.page, takenAt: d.takenAt }, settings, {
+          isPortrait: d.isPortrait,
+          fitted: true,
+          source,
+          backlink: d.doc ?? undefined,
+          elements: late.length ? [...(d.elements ?? []), ...late] : d.elements,
+          inkPageSize: d.inkPageSize,
+          search: d.search,
+        }),
+      );
+    } finally {
+      Sn.recycle(late);
+    }
+    t.mark('note');
     if (app === 'other' && settings.afterSnap === 'stay' && d.front.taskId >= 0) {
       await Native.moveTaskToFront(d.front.taskId);
       t.mark('back');
@@ -226,6 +230,7 @@ export async function placeOnPage(
   tmp: string,
 ): Promise<{ page: number; newPage: boolean }> {
   await Sn.saveOpenNote();
+  await waitUntilWritten(notePath); // NOTE writes after answering (R93)
   const pagesBefore = await Sn.noteTotalPages(notePath).catch(() => -1);
   const size = await Sn.pageSize(notePath, page);
   const stamp = Date.now();
@@ -368,47 +373,30 @@ async function addLinkUnderPicture(notePath: string, page: number, doc: DocPage)
 }
 
 /**
- * A document's last page: its ink can only be read with NOTE in front (R80). Open the new note (it is
- * already open with "Open the snap"), read the ink, write it into the snap's page and make NOTE reload
- * it; for "Stay here", go back to the page afterwards. In the Snaps inbox the snap is the last page
- * (snaps are always appended).
+ * A document's last page (or a sideways screen): its ink can only be read with NOTE in front (R80,
+ * R84). It is read now, with whatever note NOTE shows (NOTE reads the document's .mark file), so it
+ * goes onto the new page with the rest before NOTE opens it, instead of into the open note (R93).
  */
-async function addLateInk(notePath: string, d: Delivery, settings: Settings): Promise<void> {
-  if (!d.lateInk) {
-    return;
-  }
-  const stay = settings.afterSnap === 'stay';
-  const inInbox = samePath(notePath, inboxPath(settings));
-  const page = inInbox ? Math.max(0, (await Sn.noteTotalPages(notePath).catch(() => 1)) - 1) : 0;
-  if (stay) {
-    await Sn.openFile(notePath, page);
-  }
-  await waitUntilCurrent(notePath);
-  const ink = await d.lateInk().catch(e => {
+async function readLateInk(read: () => Promise<Element[]>): Promise<Element[]> {
+  await whenNoteRoutes();
+  const ink = await read().catch(e => {
     logError('read the last page\'s handwriting in Notes (snapping without it)', e);
     return [] as Element[];
   });
-  try {
-    if (ink.length) {
-      for (const e of ink) {
-        e.pageNum = page;
-      }
-      await Sn.saveOpenNote().catch(e => logError('save before adding ink', e));
-      await Sn.insertElements(notePath, page, ink);
-      recordInserted(notePath, page, ink);
+  log(`late ink: ${ink.length} strokes read in Notes`);
+  return ink;
+}
+
+/** Until PluginHost routes calls to NOTE (it reports a note as the current file), or READY_TIMEOUT_MS. */
+async function whenNoteRoutes(): Promise<void> {
+  const end = Date.now() + READY_TIMEOUT_MS;
+  while (Date.now() < end) {
+    if (/\.note$/i.test((await Sn.currentFilePath().catch(() => null)) ?? '')) {
+      return;
     }
-    log(`late ink: ${ink.length} strokes into ${baseName(notePath)} page ${page + 1}`);
-  } catch (e) {
-    logError('add the last page\'s handwriting', e);
-    toast('Snapped, but your handwriting could not be copied.', true);
-  } finally {
-    Sn.recycle(ink);
+    await Native.sleep(READY_RETRY_MS);
   }
-  await ensureStillCurrent(notePath);
-  await reloadAndShow(stay || !inInbox ? null : page);
-  if (stay && d.doc) {
-    await Sn.openFile(d.doc.docPath, d.doc.page);
-  }
+  log('late ink: Notes did not report a note in time; reading anyway');
 }
 
 /** NOTE must be in front (the open note is asked for when the capture was taken in NOTE). */

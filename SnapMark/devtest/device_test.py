@@ -152,12 +152,18 @@ def tap(xy):
     sh(f'input tap {xy[0]} {xy[1]}')
 
 
-def open_doc(page, path=None):
+def open_doc(page, path=None, attempts=2):
     sh('am start -a android.intent.action.VIEW -n com.supernote.document/.MainActivity '
        f'--es file_path {shlex.quote(path or DEVICE_DOC)} --ei page {page - 1} --ei source_type 0')
     end = time.time() + 15
+    seen = []
     while time.time() < end:
-        if 'DocumentActivity' in resumed():
+        now = resumed().strip()
+        if not seen or seen[-1] != now:
+            seen.append(now)
+        if 'FileManagerMainActivity' in now and attempts > 1:
+            break
+        if 'DocumentActivity' in now:
             time.sleep(2.5)  # page drawn, PluginHost routing to DOC
             n = ui_nodes()
             if 'Note Not Found' in n and 'OK' in n:  # DOC's own dialog; it would end up in the capture
@@ -166,6 +172,13 @@ def open_doc(page, path=None):
                 time.sleep(1)
             return True
         time.sleep(0.5)
+    # Chauvet build 2612031001: right after a queued box the document app's intent can end on the file
+    # list (or nowhere) instead of the page, about one time in two; asking again opens it.
+    print(f'  (page {page}: the document did not open; in front: {" -> ".join(re.sub(r".*u0 ", "", s)[:70] for s in seen)})')
+    if attempts > 1:
+        sh('input keyevent KEYCODE_HOME')
+        time.sleep(1.5)
+        return open_doc(page, path, attempts - 1)
     return False
 
 
@@ -977,6 +990,14 @@ def cmd_run(args):
                 made.append(path)
                 local = os.path.join(out_dir, re.sub(r'\W+', '-', name.lower()).strip('-') + '.note')
                 adb('pull', path, local)
+                orientation = note_tags(local).get('ORIENTATION', '1000')
+                res.check(orientation == '1000', 'portrait note', f'ORIENTATION {orientation}')
+                if orientation != '1000':
+                    # Chauvet build 2612031001 makes a landscape note for a landscape page (1090);
+                    # supernotelib can't render those, and SnapMark's layout assumes portrait.
+                    res.log = log
+                    results.append(res)
+                    continue
                 total, _ = render_note(local, local.replace('.note', '.png'))
                 res.check(total == 1, 'note has one page', f'{total} pages')
                 res.check(note_tags(local).get('LINKRECT'), 'note has the link', note_tags(local).get('LINKRECT', ''))

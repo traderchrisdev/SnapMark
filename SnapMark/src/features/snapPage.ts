@@ -30,10 +30,7 @@ import {
 import {
   docTitle,
   formatStamp,
-  hopNotePath,
   isDocumentPath,
-  nativeHopPath,
-  parentDir,
   snapNoteCandidates,
   tmpDir,
   tmpRenderPath,
@@ -44,7 +41,6 @@ import { docFrames, inNote, uprightView, viewedAs, widthView, fitLayout, isIdent
 import { insetsToPx } from '../core/region';
 import { collects, inboxPath, snapsDir, type Settings } from '../core/settings';
 import { StepTimer } from '../core/timer';
-import { blankNoteAssetPath } from '../platform/assets';
 import { log, logError } from '../platform/log';
 import { Native, type TextBand } from '../platform/native';
 import { uprightScreenPx } from '../platform/screen';
@@ -56,7 +52,8 @@ import { fs } from '../sdk/fs';
 import { Sn } from '../sdk/sn';
 import { ensureStillCurrent, waitUntilCurrent } from '../sdk/wait';
 import { assertUnlocked, firstFreePath } from './files';
-import { appendToOpenInbox, quietReload, reloadAndShow } from './inbox';
+import { ensureHopNote } from './hop';
+import { appendToClosedInbox, closeInbox, quietReload, reloadAndShow } from './inbox';
 import { BLANK_TEMPLATE, pooledBlank, refillPool } from './pool';
 
 const TYPE_STROKE = 0;
@@ -200,8 +197,7 @@ export async function snapPage(settings: Settings, opts: SnapPageOptions = {}): 
     await fs.makeDirs(dir);
     // Collect mode without an inbox yet: the normal flows create it as the first snap.
     const notePath = opts.notePath ?? (collects(settings) ? inbox : await firstFreePath(snapNoteCandidates(dir, title, page, formatStamp(new Date()))));
-    const isPortrait = renderSize.height >= renderSize.width;
-    const blank = appendToInbox || margin ? null : await pooledBlank(pluginDir, isPortrait);
+    const blank = appendToInbox || margin ? null : await pooledBlank(pluginDir);
     t.mark('paths');
 
     const late = handwriting === null;
@@ -230,11 +226,11 @@ export async function snapPage(settings: Settings, opts: SnapPageOptions = {}): 
         linked = r.linked;
         where = `Snaps inbox, page ${r.notePage + 1}`;
       } else if (margin) {
-        linked = await viaMargin(snap, margin, pluginDir, isPortrait, !stay, t);
+        linked = await viaMargin(snap, margin, pluginDir, !stay, t);
         where = title;
         rememberNewNote(notePath);
       } else {
-        linked = blank ? await viaOpenedSnap(snap, blank, pluginDir, stay, t) : await viaHelperNote(snap, pluginDir, isPortrait, !stay, t);
+        linked = blank ? await viaOpenedSnap(snap, blank, pluginDir, stay, t) : await viaHelperNote(snap, pluginDir, !stay, t);
         where = collects(settings) ? 'Snaps inbox' : title;
         rememberNewNote(notePath);
       }
@@ -265,8 +261,10 @@ export async function snapPage(settings: Settings, opts: SnapPageOptions = {}): 
 }
 
 /**
- * getPageSize for a document page: always the screen size (R3). PluginHost can refuse a page DOC is
- * showing (1207, R75); then the screen size is the same answer.
+ * getPageSize for a document page: the screen size (R3), upright. PluginHost can refuse a page DOC is
+ * showing (1207, R75); then the screen size is the same answer. Chauvet build 2612031001 answers a
+ * landscape PDF page with the screen turned sideways (2560x1920, R95); SnapMark's frames (R81) are
+ * built on the upright screen, so that answer is turned back.
  */
 export async function documentPageSize(docPath: string, page: number, lastPage = false): Promise<Size> {
   if (lastPage) {
@@ -275,7 +273,13 @@ export async function documentPageSize(docPath: string, page: number, lastPage =
     return uprightScreenPx();
   }
   try {
-    return await Sn.pageSize(docPath, page);
+    const size = await Sn.pageSize(docPath, page);
+    if (size.width > size.height) {
+      const upright = uprightScreenPx();
+      log(`getPageSize says page ${page + 1} is ${size.width}x${size.height}; using the upright screen ${upright.width}x${upright.height} (R95)`);
+      return upright;
+    }
+    return size;
   } catch (e) {
     if (errorCode(e) !== CODE_PAGE_NOT_FOUND) {
       throw e;
@@ -287,20 +291,24 @@ export async function documentPageSize(docPath: string, page: number, lastPage =
   }
 }
 
-/** Collect mode: open the inbox, append the page, add ink + backlink, show it. */
+/**
+ * Collect mode: with NOTE on the helper note and the inbox closed (R93), append the page, add ink +
+ * backlink + search text, then open the inbox on it (unless "Stay here").
+ */
 async function viaInbox(snap: Snap, pluginDir: string, stay: boolean, t: StepTimer): Promise<{ linked: boolean; notePage: number }> {
-  await Sn.openFile(snap.notePath, -1);
-  await waitUntilCurrent(snap.notePath); // NOTE in front: NOTE-only file APIs are allowed now
-  t.mark('open');
-  const notePage = await appendToOpenInbox(snap.notePath, snap.render);
+  await closeInbox(snap.notePath, pluginDir, true); // NOTE in front: NOTE-only file APIs are allowed now
+  t.mark('hop');
+  const notePage = await appendToClosedInbox(snap.notePath, snap.render);
   beginAdding('inbox', snap.notePath, notePage, 0, true, notePage + 1);
   const linked = await addHandwritingAndBacklink(snap, notePage);
   await addSearchable(snap.notePath, notePage, snap.search, await Sn.pageSize(snap.notePath, notePage));
   t.mark(`page ${notePage + 1}`);
   await refillPool(pluginDir);
-  await ensureStillCurrent(snap.notePath);
-  await reloadAndShow(stay ? null : notePage);
-  t.mark('show');
+  if (!stay) {
+    await Sn.openFile(snap.notePath, notePage);
+    await waitUntilCurrent(snap.notePath);
+    t.mark('open');
+  }
   return { linked, notePage };
 }
 
@@ -311,8 +319,8 @@ async function viaInbox(snap: Snap, pluginDir: string, stay: boolean, t: StepTim
  * switching away from (R56); a finished file avoids that and needs no reload. With a pooled blank and
  * "stay here", NOTE is never involved.
  */
-async function viaMargin(snap: Snap, layout: MarginLayout, pluginDir: string, isPortrait: boolean, open: boolean, t: StepTimer): Promise<boolean> {
-  const blank = await pooledBlank(pluginDir, isPortrait);
+async function viaMargin(snap: Snap, layout: MarginLayout, pluginDir: string, open: boolean, t: StepTimer): Promise<boolean> {
+  const blank = await pooledBlank(pluginDir);
   if (blank) {
     await fs.copy(blank, snap.notePath);
     await fs.remove(blank); // each blank once: copies keep its FILE_ID (R49)
@@ -320,7 +328,7 @@ async function viaMargin(snap: Snap, layout: MarginLayout, pluginDir: string, is
     const hop = await ensureHopNote(pluginDir); // createNote needs NOTE in front (R1)
     await Sn.openFile(hop, 0);
     await waitUntilCurrent(hop);
-    await Sn.createNote(snap.notePath, BLANK_TEMPLATE, isPortrait);
+    await Sn.createNote(snap.notePath, BLANK_TEMPLATE);
     t.mark('hop+createNote');
   }
   // Last page: NOTE has to be in front to read the ink (R80). The hop path already has it there; with a
@@ -437,12 +445,12 @@ async function viaOpenedSnap(snap: Snap, blank: string, pluginDir: string, stay:
 }
 
 /** First snap (empty pool): a helper note brings NOTE forward so createNote is allowed. */
-async function viaHelperNote(snap: Snap, pluginDir: string, isPortrait: boolean, open: boolean, t: StepTimer): Promise<boolean> {
+async function viaHelperNote(snap: Snap, pluginDir: string, open: boolean, t: StepTimer): Promise<boolean> {
   const hop = await ensureHopNote(pluginDir);
   await Sn.openFile(hop, 0);
   await waitUntilCurrent(hop);
   t.mark('hop');
-  await Sn.createNote(snap.notePath, snap.render, isPortrait);
+  await Sn.createNote(snap.notePath, snap.render);
   const linked = await addHandwritingAndBacklink(snap, 0);
   await addSearchable(snap.notePath, 0, snap.search, await Sn.pageSize(snap.notePath, 0));
   t.mark('createNote');
@@ -702,20 +710,6 @@ async function addHandwritingAndBacklink(snap: Snap, notePage: number): Promise<
   } finally {
     Sn.recycle([...strokes, linkEl, ...late]);
   }
-}
-
-/** The helper note is a copy of the bundled blank (it is never written to, so its shared FILE_ID is harmless). */
-export async function ensureHopNote(pluginDir: string): Promise<string> {
-  // A blank made on this device by createNote, once one exists (the bundled one is a Manta's, R79).
-  if (await fs.exists(nativeHopPath())) {
-    return nativeHopPath();
-  }
-  const hop = hopNotePath();
-  if (!(await fs.exists(hop))) {
-    await fs.makeDirs(parentDir(hop));
-    await fs.copy(blankNoteAssetPath(pluginDir), hop);
-  }
-  return hop;
 }
 
 /** Leftovers from an interrupted snap. */

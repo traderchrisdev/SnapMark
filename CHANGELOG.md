@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.5 (2026-12-06)
+
+- **Fixed: "This file has been damaged" and blank pages in the Snaps inbox.** With **Where snaps go → One "Snaps inbox"**, a snap could leave the inbox showing blank pages (they came back after going to the file list and reopening it), sometimes with "This file has been damaged". The file itself was fine: SnapMark wrote the new page while Notes was still saving the open inbox. SnapMark now adds the page while the inbox is closed and then opens it. A snap of a document's last page into the inbox is also about 3 seconds faster.
+- **Fixed on the newest firmware (Chauvet, December 2026): landscape PDF pages.** A snap of a landscape PDF page became a sideways note, cut off at the right, and your handwriting and highlights on it landed in the wrong place (a highlight under another line, shorter; a note in the margin missing). This firmware makes a landscape note when SnapMark asks for one, and it reports a landscape PDF page's size sideways; earlier firmware did neither. SnapMark now always asks for a portrait note and reads the page size upright, so the page is fitted to the width and your ink lands where you wrote it, as before.
+- Paste into your note, Undo last snap and Export page as PNG now wait until Notes has finished saving the note before they change or read it.
+- For developers: the device test retries opening the test document when the document app ends up elsewhere, and reports a landscape note as a failed check instead of crashing.
+
 ## 0.19.4 (2026-11-25)
 
 - **A5X and A6X: snaps from PDFs.** Snap page and Snap region in a PDF showed "Snapping…" and then nothing: on the older Android of these devices, the part of Android that SnapMark asked for a PDF page's size can crash, and SnapMark restarted. SnapMark no longer uses it there. (A landscape PDF page on these devices is snapped like a portrait one.) Not yet tested on an A5X/A6X.
