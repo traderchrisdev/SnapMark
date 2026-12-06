@@ -126,6 +126,8 @@ h3 { font-size: 1.2rem; margin: 18px 0 6px; }
 .section .pair-caption:last-child { margin-bottom: 0; }
 
 .install { margin: 0 0 24px; padding-left: 1.4em; font-size: 1.1rem; }
+.install-way { margin: 28px 0 8px; font-size: 1.2rem; }
+.install-lead { margin: 0 0 12px; max-width: 46em; }
 .install li { margin-bottom: 12px; padding-left: 6px; }
 .note { color: var(--dim); max-width: 46em; }
 

@@ -29,6 +29,10 @@ SnapMark is a Supernote plugin that turns what's on your screen into a note you 
 
 ## Install
 
+**From InkHub (easiest):** SnapMark is on InkHub, Supernote's plugin store. Open InkHub on your Supernote, find SnapMark and tap Install. Updates come through InkHub too.
+
+**By hand, from GitHub:**
+
 1. Download `SnapMark-v<version>.snplg` from the [latest release](../../releases/latest).
 2. Copy it into the **`MyStyle`** folder on your Supernote, using a USB cable or the Supernote Partner app.
    - On a Mac, a USB copy needs an MTP app such as OpenMTP.

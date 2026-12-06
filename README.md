@@ -25,6 +25,10 @@ Everything stays on your device: no account, no internet access.
 
 ## Download and install
 
+**The easy way:** SnapMark is on **InkHub**, Supernote's plugin store. Open InkHub on your Supernote, find SnapMark and tap Install.
+
+**Or by hand:**
+
 1. Download `SnapMark-v<version>.snplg` from the **[latest release](../../releases/latest)**.
 2. Copy it into the `MyStyle` folder on your Supernote (USB or the Partner app).
 3. On the device: **Settings → Apps → Plugins → Choose Installation Package** and pick the file.
